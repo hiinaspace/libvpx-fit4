@@ -169,3 +169,10 @@ static INLINE __m128i sad32xhx4d_avx512(const uint8_t *src, int src_stride,
 SADS32_H(64)
 SADS32_H(32)
 SADS32_H(16)
+
+// fit4: 64x32 x4d had only SSE2; the 64-wide kernel above covers it.
+void vpx_sad64x32x4d_avx512(const uint8_t *src, int src_stride,
+                            const uint8_t *const ref_array[4], int ref_stride,
+                            uint32_t sad_array[4]) {
+  sad64xhx4d_avx512(src, src_stride, ref_array, ref_stride, 32, sad_array);
+}

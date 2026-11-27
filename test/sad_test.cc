@@ -1910,6 +1910,7 @@ INSTANTIATE_TEST_SUITE_P(AVX512, SADavgTest,
 
 const SadMxNx4Param x4d_avx512_tests[] = {
   SadMxNx4Param(64, 64, &vpx_sad64x64x4d_avx512),
+  SadMxNx4Param(64, 32, &vpx_sad64x32x4d_avx512),
   SadMxNx4Param(32, 64, &vpx_sad32x64x4d_avx512),
   SadMxNx4Param(32, 32, &vpx_sad32x32x4d_avx512),
   SadMxNx4Param(32, 16, &vpx_sad32x16x4d_avx512),
