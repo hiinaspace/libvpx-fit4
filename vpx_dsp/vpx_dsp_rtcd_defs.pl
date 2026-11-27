@@ -944,13 +944,13 @@ add_proto qw/void vpx_sad64x32x4d/, "const uint8_t *src_ptr, int src_stride, con
 specialize qw/vpx_sad64x32x4d neon neon_dotprod msa vsx mmi lsx/, "$sse2_asm";
 
 add_proto qw/void vpx_sad32x64x4d/, "const uint8_t *src_ptr, int src_stride, const uint8_t *const ref_array[4], int ref_stride, uint32_t sad_array[4]";
-specialize qw/vpx_sad32x64x4d neon neon_dotprod msa vsx mmi lsx/, "$sse2_asm";
+specialize qw/vpx_sad32x64x4d avx512 neon neon_dotprod msa vsx mmi lsx/, "$sse2_asm";
 
 add_proto qw/void vpx_sad32x32x4d/, "const uint8_t *src_ptr, int src_stride, const uint8_t *const ref_array[4], int ref_stride, uint32_t sad_array[4]";
-specialize qw/vpx_sad32x32x4d avx2 neon neon_dotprod msa vsx mmi lsx/, "$sse2_asm";
+specialize qw/vpx_sad32x32x4d avx512 avx2 neon neon_dotprod msa vsx mmi lsx/, "$sse2_asm";
 
 add_proto qw/void vpx_sad32x16x4d/, "const uint8_t *src_ptr, int src_stride, const uint8_t *const ref_array[4], int ref_stride, uint32_t sad_array[4]";
-specialize qw/vpx_sad32x16x4d neon neon_dotprod msa vsx mmi/, "$sse2_asm";
+specialize qw/vpx_sad32x16x4d avx512 neon neon_dotprod msa vsx mmi/, "$sse2_asm";
 
 add_proto qw/void vpx_sad16x32x4d/, "const uint8_t *src_ptr, int src_stride, const uint8_t *const ref_array[4], int ref_stride, uint32_t sad_array[4]";
 specialize qw/vpx_sad16x32x4d neon neon_dotprod msa vsx mmi/, "$sse2_asm";
@@ -983,13 +983,13 @@ add_proto qw/void vpx_sad_skip_64x32x4d/, "const uint8_t *src_ptr, int src_strid
 specialize qw/vpx_sad_skip_64x32x4d neon neon_dotprod avx512 avx2/, "$sse2_asm";
 
 add_proto qw/void vpx_sad_skip_32x64x4d/, "const uint8_t *src_ptr, int src_stride, const uint8_t *const ref_array[4], int ref_stride, uint32_t sad_array[4]";
-specialize qw/vpx_sad_skip_32x64x4d neon neon_dotprod avx2/, "$sse2_asm";
+specialize qw/vpx_sad_skip_32x64x4d neon neon_dotprod avx512 avx2/, "$sse2_asm";
 
 add_proto qw/void vpx_sad_skip_32x32x4d/, "const uint8_t *src_ptr, int src_stride, const uint8_t *const ref_array[4], int ref_stride, uint32_t sad_array[4]";
-specialize qw/vpx_sad_skip_32x32x4d neon neon_dotprod avx2/, "$sse2_asm";
+specialize qw/vpx_sad_skip_32x32x4d neon neon_dotprod avx512 avx2/, "$sse2_asm";
 
 add_proto qw/void vpx_sad_skip_32x16x4d/, "const uint8_t *src_ptr, int src_stride, const uint8_t *const ref_array[4], int ref_stride, uint32_t sad_array[4]";
-specialize qw/vpx_sad_skip_32x16x4d neon neon_dotprod avx2/, "$sse2_asm";
+specialize qw/vpx_sad_skip_32x16x4d neon neon_dotprod avx512 avx2/, "$sse2_asm";
 
 add_proto qw/void vpx_sad_skip_16x32x4d/, "const uint8_t *src_ptr, int src_stride, const uint8_t *const ref_array[4], int ref_stride, uint32_t sad_array[4]";
 specialize qw/vpx_sad_skip_16x32x4d neon neon_dotprod/, "$sse2_asm";
