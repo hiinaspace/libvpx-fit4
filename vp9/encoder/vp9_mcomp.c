@@ -1170,6 +1170,23 @@ static int vp9_pattern_search(
   return bestsad;
 }
 
+// fit4: SADs of n (1..MAX_PATTERN_CANDIDATES) in-bounds candidate MVs via
+// sdx4df, in groups of 4; a short last group repeats its last pointer. SADs
+// are exact integers, so this gives the same values as n sdf calls.
+#define FIT4_BATCH_MAX ((MAX_PATTERN_CANDIDATES + 3) & ~3)
+static INLINE void fit4_batch_sad(const vp9_variance_fn_ptr_t *vfp,
+                                  const struct buf_2d *what,
+                                  const struct buf_2d *in_what, const MV *mvs,
+                                  int n, uint32_t *sads) {
+  int i, j;
+  for (i = 0; i < n; i += 4) {
+    const uint8_t *refs[4];
+    for (j = 0; j < 4; j++)
+      refs[j] = get_buf_from_mv(in_what, &mvs[VPXMIN(i + j, n - 1)]);
+    vfp->sdx4df(what->buf, what->stride, refs, in_what->stride, &sads[i]);
+  }
+}
+
 // A specialized function where the smallest scale search candidates
 // are 4 1-away neighbors, and cost_list is non-null
 // TODO(debargha): Merge this function with the one above. Also remove
@@ -1217,12 +1234,16 @@ static int vp9_pattern_search_sad(
     for (t = 0; t <= s; ++t) {
       int best_site = -1;
       if (check_bounds(&x->mv_limits, br, bc, 1 << t)) {
+        MV mvs[FIT4_BATCH_MAX];
+        uint32_t sads[FIT4_BATCH_MAX];
         for (i = 0; i < num_candidates[t]; i++) {
-          const MV this_mv = { br + candidates[t][i].row,
-                               bc + candidates[t][i].col };
-          thissad =
-              vfp->sdf(what->buf, what->stride,
-                       get_buf_from_mv(in_what, &this_mv), in_what->stride);
+          mvs[i].row = br + candidates[t][i].row;
+          mvs[i].col = bc + candidates[t][i].col;
+        }
+        fit4_batch_sad(vfp, what, in_what, mvs, num_candidates[t], sads);
+        for (i = 0; i < num_candidates[t]; i++) {
+          const MV this_mv = mvs[i];
+          thissad = (int)sads[i];
           CHECK_BETTER
         }
       } else {
@@ -1259,12 +1280,16 @@ static int vp9_pattern_search_sad(
     for (; s >= do_sad; s--) {
       if (!do_init_search || s != best_init_s) {
         if (check_bounds(&x->mv_limits, br, bc, 1 << s)) {
+          MV mvs[FIT4_BATCH_MAX];
+          uint32_t sads[FIT4_BATCH_MAX];
           for (i = 0; i < num_candidates[s]; i++) {
-            const MV this_mv = { br + candidates[s][i].row,
-                                 bc + candidates[s][i].col };
-            thissad =
-                vfp->sdf(what->buf, what->stride,
-                         get_buf_from_mv(in_what, &this_mv), in_what->stride);
+            mvs[i].row = br + candidates[s][i].row;
+            mvs[i].col = bc + candidates[s][i].col;
+          }
+          fit4_batch_sad(vfp, what, in_what, mvs, num_candidates[s], sads);
+          for (i = 0; i < num_candidates[s]; i++) {
+            const MV this_mv = mvs[i];
+            thissad = (int)sads[i];
             CHECK_BETTER
           }
         } else {
@@ -1296,14 +1321,16 @@ static int vp9_pattern_search_sad(
         next_chkpts_indices[2] = (k == num_candidates[s] - 1) ? 0 : k + 1;
 
         if (check_bounds(&x->mv_limits, br, bc, 1 << s)) {
+          MV mvs[FIT4_BATCH_MAX];
+          uint32_t sads[FIT4_BATCH_MAX];
           for (i = 0; i < PATTERN_CANDIDATES_REF; i++) {
-            const MV this_mv = {
-              br + candidates[s][next_chkpts_indices[i]].row,
-              bc + candidates[s][next_chkpts_indices[i]].col
-            };
-            thissad =
-                vfp->sdf(what->buf, what->stride,
-                         get_buf_from_mv(in_what, &this_mv), in_what->stride);
+            mvs[i].row = br + candidates[s][next_chkpts_indices[i]].row;
+            mvs[i].col = bc + candidates[s][next_chkpts_indices[i]].col;
+          }
+          fit4_batch_sad(vfp, what, in_what, mvs, PATTERN_CANDIDATES_REF, sads);
+          for (i = 0; i < PATTERN_CANDIDATES_REF; i++) {
+            const MV this_mv = mvs[i];
+            thissad = (int)sads[i];
             CHECK_BETTER
           }
         } else {
@@ -1333,12 +1360,16 @@ static int vp9_pattern_search_sad(
       cost_list[0] = bestsad;
       if (!do_init_search || s != best_init_s) {
         if (check_bounds(&x->mv_limits, br, bc, 1 << s)) {
+          MV mvs[FIT4_BATCH_MAX];
+          uint32_t sads[FIT4_BATCH_MAX];
           for (i = 0; i < num_candidates[s]; i++) {
-            const MV this_mv = { br + candidates[s][i].row,
-                                 bc + candidates[s][i].col };
-            cost_list[i + 1] = thissad =
-                vfp->sdf(what->buf, what->stride,
-                         get_buf_from_mv(in_what, &this_mv), in_what->stride);
+            mvs[i].row = br + candidates[s][i].row;
+            mvs[i].col = bc + candidates[s][i].col;
+          }
+          fit4_batch_sad(vfp, what, in_what, mvs, num_candidates[s], sads);
+          for (i = 0; i < num_candidates[s]; i++) {
+            const MV this_mv = mvs[i];
+            cost_list[i + 1] = thissad = (int)sads[i];
             CHECK_BETTER
           }
         } else {
@@ -1370,14 +1401,16 @@ static int vp9_pattern_search_sad(
         cost_list[0] = bestsad;
 
         if (check_bounds(&x->mv_limits, br, bc, 1 << s)) {
+          MV mvs[FIT4_BATCH_MAX];
+          uint32_t sads[FIT4_BATCH_MAX];
           for (i = 0; i < PATTERN_CANDIDATES_REF; i++) {
-            const MV this_mv = {
-              br + candidates[s][next_chkpts_indices[i]].row,
-              bc + candidates[s][next_chkpts_indices[i]].col
-            };
-            cost_list[next_chkpts_indices[i] + 1] = thissad =
-                vfp->sdf(what->buf, what->stride,
-                         get_buf_from_mv(in_what, &this_mv), in_what->stride);
+            mvs[i].row = br + candidates[s][next_chkpts_indices[i]].row;
+            mvs[i].col = bc + candidates[s][next_chkpts_indices[i]].col;
+          }
+          fit4_batch_sad(vfp, what, in_what, mvs, PATTERN_CANDIDATES_REF, sads);
+          for (i = 0; i < PATTERN_CANDIDATES_REF; i++) {
+            const MV this_mv = mvs[i];
+            cost_list[next_chkpts_indices[i] + 1] = thissad = (int)sads[i];
             CHECK_BETTER
           }
         } else {
@@ -1417,12 +1450,14 @@ static int vp9_pattern_search_sad(
     if (cost_list[0] == INT_MAX) {
       cost_list[0] = bestsad;
       if (check_bounds(&x->mv_limits, br, bc, 1)) {
+        MV mvs[4];
+        uint32_t sads[4];
         for (i = 0; i < 4; i++) {
-          const MV this_mv = { br + neighbors[i].row, bc + neighbors[i].col };
-          cost_list[i + 1] =
-              vfp->sdf(what->buf, what->stride,
-                       get_buf_from_mv(in_what, &this_mv), in_what->stride);
+          mvs[i].row = br + neighbors[i].row;
+          mvs[i].col = bc + neighbors[i].col;
         }
+        fit4_batch_sad(vfp, what, in_what, mvs, 4, sads);
+        for (i = 0; i < 4; i++) cost_list[i + 1] = (int)sads[i];
       } else {
         for (i = 0; i < 4; i++) {
           const MV this_mv = { br + neighbors[i].row, bc + neighbors[i].col };
