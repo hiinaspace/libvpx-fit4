@@ -64,6 +64,10 @@ void vp9_row_mt_alloc_rd_thresh(VP9_COMP *const cpi,
     }
     vpx_free(this_tile->row_base_thresh_freq_fact);
     this_tile->row_base_thresh_freq_fact = NULL;
+    vpx_free(this_tile->row_base_thresh_freq_fact_prev);
+    this_tile->row_base_thresh_freq_fact_prev = NULL;
+    vpx_free(this_tile->row_base_mode_map);
+    this_tile->row_base_mode_map = NULL;
   }
   CHECK_MEM_ERROR(
       &cm->error, this_tile->row_base_thresh_freq_fact,
@@ -71,6 +75,21 @@ void vp9_row_mt_alloc_rd_thresh(VP9_COMP *const cpi,
                         sizeof(*(this_tile->row_base_thresh_freq_fact))));
   for (i = 0; i < sb_rows * BLOCK_SIZES * MAX_MODES; i++)
     this_tile->row_base_thresh_freq_fact[i] = RD_THRESH_INIT_FACT;
+  if (cpi->oxcf.mode != REALTIME) {
+    // fit4: the good-mode RD path also keeps a recode copy and a per-row
+    // mode_map (vp9_rdopt.c).
+    CHECK_MEM_ERROR(
+        &cm->error, this_tile->row_base_thresh_freq_fact_prev,
+        (int *)vpx_calloc(sb_rows * BLOCK_SIZES * MAX_MODES,
+                          sizeof(*(this_tile->row_base_thresh_freq_fact_prev))));
+    for (i = 0; i < sb_rows * BLOCK_SIZES * MAX_MODES; i++)
+      this_tile->row_base_thresh_freq_fact_prev[i] = RD_THRESH_INIT_FACT;
+    CHECK_MEM_ERROR(&cm->error, this_tile->row_base_mode_map,
+                    (int8_t *)vpx_malloc(sb_rows * BLOCK_SIZES * MAX_MODES *
+                                         sizeof(*this_tile->row_base_mode_map)));
+    for (i = 0; i < sb_rows * BLOCK_SIZES * MAX_MODES; i++)
+      this_tile->row_base_mode_map[i] = (int8_t)(i % MAX_MODES);
+  }
   this_tile->sb_rows = sb_rows;
 }
 
@@ -169,6 +188,10 @@ void vp9_row_mt_mem_dealloc(VP9_COMP *cpi) {
         vpx_free(this_tile->row_base_thresh_freq_fact);
         this_tile->row_base_thresh_freq_fact = NULL;
       }
+      vpx_free(this_tile->row_base_thresh_freq_fact_prev);
+      this_tile->row_base_thresh_freq_fact_prev = NULL;
+      vpx_free(this_tile->row_base_mode_map);
+      this_tile->row_base_mode_map = NULL;
     }
   }
 #endif

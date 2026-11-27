@@ -227,7 +227,10 @@ static void set_good_speed_feature_framesize_independent(VP9_COMP *cpi,
   sf->adaptive_interp_filter_search = 1;
   sf->adaptive_pred_interp_filter = 1;
   sf->adaptive_rd_thresh = 1;
-  sf->adaptive_rd_thresh_row_mt = 0;
+  // fit4: per-SB-row adaptive_rd_thresh state in the RD path (vp9_rdopt.c),
+  // so it can stay on under row-mt with output independent of thread count.
+  // Set for any thread count, so 1 and N threads match.
+  sf->adaptive_rd_thresh_row_mt = cpi->row_mt;
   sf->allow_skip_recode = 1;
   sf->less_rectangular_check = 1;
   sf->mv.auto_mv_step_size = 1;

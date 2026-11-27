@@ -5437,6 +5437,8 @@ void vp9_init_tile_data(VP9_COMP *cpi) {
         tile_data->firstpass_top_mv = zero_mv;
 #if CONFIG_MULTITHREAD
         tile_data->row_base_thresh_freq_fact = NULL;
+        tile_data->row_base_thresh_freq_fact_prev = NULL;
+        tile_data->row_base_mode_map = NULL;
 #endif
       }
   }
@@ -5823,6 +5825,14 @@ static void restore_encode_params(VP9_COMP *cpi) {
     assert(cpi->tile_data);
     tile_data = &cpi->tile_data[tile_idx];
     vp9_copy(tile_data->thresh_freq_fact, tile_data->thresh_freq_fact_prev);
+#if CONFIG_MULTITHREAD
+    if (tile_data->row_base_thresh_freq_fact != NULL &&
+        tile_data->row_base_thresh_freq_fact_prev != NULL)
+      memcpy(tile_data->row_base_thresh_freq_fact,
+             tile_data->row_base_thresh_freq_fact_prev,
+             tile_data->sb_rows * BLOCK_SIZES * MAX_MODES *
+                 sizeof(*tile_data->row_base_thresh_freq_fact));
+#endif
   }
 
   cm->interp_filter = cpi->sf.default_interp_filter;

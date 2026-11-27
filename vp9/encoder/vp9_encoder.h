@@ -340,6 +340,11 @@ typedef struct TileDataEnc {
 
   // Used for adaptive_rd_thresh with row multithreading
   int *row_base_thresh_freq_fact;
+  // fit4: good-mode RD path under row-mt. Recode-loop copy of
+  // row_base_thresh_freq_fact, and per-SB-row mode_map (same layout as
+  // row_base_thresh_freq_fact, sb_rows * BLOCK_SIZES * MAX_MODES).
+  int *row_base_thresh_freq_fact_prev;
+  int8_t *row_base_mode_map;
   // The value of sb_rows when row_base_thresh_freq_fact is allocated.
   // The row_base_thresh_freq_fact array has sb_rows * BLOCK_SIZES * MAX_MODES
   // elements.

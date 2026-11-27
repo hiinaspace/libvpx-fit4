@@ -3961,6 +3961,14 @@ static void save_encode_params(VP9_COMP *cpi) {
     assert(cpi->tile_data);
     tile_data = &cpi->tile_data[tile_idx];
     vp9_copy(tile_data->thresh_freq_fact_prev, tile_data->thresh_freq_fact);
+#if CONFIG_MULTITHREAD
+    if (tile_data->row_base_thresh_freq_fact != NULL &&
+        tile_data->row_base_thresh_freq_fact_prev != NULL)
+      memcpy(tile_data->row_base_thresh_freq_fact_prev,
+             tile_data->row_base_thresh_freq_fact,
+             tile_data->sb_rows * BLOCK_SIZES * MAX_MODES *
+                 sizeof(*tile_data->row_base_thresh_freq_fact));
+#endif
   }
 }
 

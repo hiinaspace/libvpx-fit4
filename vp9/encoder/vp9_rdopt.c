@@ -3442,6 +3442,49 @@ static void init_frame_mv(int_mv frame_mv[MB_MODE_COUNT][MAX_REF_FRAMES]) {
   }
 }
 
+// fit4: adaptive_rd_thresh state for the SB row holding mi_row. Under row-mt
+// (sf->adaptive_rd_thresh_row_mt) each SB row has its own counters, touched by
+// one thread at a time and carried into the same row of the next frame, so the
+// output does not depend on the thread count. Otherwise the per-tile counters.
+static INLINE int (*get_rd_thresh_freq_fact(const VP9_COMP *cpi,
+                                            TileDataEnc *tile_data,
+                                            int mi_row))[MAX_MODES] {
+#if CONFIG_MULTITHREAD
+  // row_base_mode_map is only allocated outside realtime mode, so realtime
+  // keeps its per-tile behavior here.
+  if (cpi->sf.adaptive_rd_thresh_row_mt && tile_data->row_base_mode_map) {
+    const int sb_row = mi_row >> MI_BLOCK_SIZE_LOG2;
+    assert(sb_row < tile_data->sb_rows);
+    return (int(*)[MAX_MODES]) &
+           tile_data->row_base_thresh_freq_fact[sb_row * BLOCK_SIZES *
+                                                MAX_MODES];
+  }
+#else
+  (void)cpi;
+  (void)mi_row;
+#endif
+  return tile_data->thresh_freq_fact;
+}
+
+// fit4: mode_map (schedule_mode_search ordering) is sorted by the adaptive
+// thresholds, so under row-mt it must be per SB row as well.
+static INLINE int8_t (*get_mode_map(const VP9_COMP *cpi, TileDataEnc *tile_data,
+                                    int mi_row))[MAX_MODES] {
+#if CONFIG_MULTITHREAD
+  // row_base_mode_map is only allocated outside realtime mode, so realtime
+  // keeps its per-tile behavior here.
+  if (cpi->sf.adaptive_rd_thresh_row_mt && tile_data->row_base_mode_map) {
+    const int sb_row = mi_row >> MI_BLOCK_SIZE_LOG2;
+    return (int8_t(*)[MAX_MODES]) &
+           tile_data->row_base_mode_map[sb_row * BLOCK_SIZES * MAX_MODES];
+  }
+#else
+  (void)cpi;
+  (void)mi_row;
+#endif
+  return tile_data->mode_map;
+}
+
 void vp9_rd_pick_inter_mode_sb(VP9_COMP *cpi, TileDataEnc *tile_data,
                                MACROBLOCK *x, int mi_row, int mi_col,
                                RD_COST *rd_cost, BLOCK_SIZE bsize,
@@ -3488,9 +3531,11 @@ void vp9_rd_pick_inter_mode_sb(VP9_COMP *cpi, TileDataEnc *tile_data,
   uint16_t mode_skip_mask[MAX_REF_FRAMES] = { 0 };
   int mode_skip_start = sf->mode_skip_start + 1;
   const int *const rd_threshes = rd_opt->threshes[segment_id][bsize];
-  const int *const rd_thresh_freq_fact = tile_data->thresh_freq_fact[bsize];
+  int(*const thresh_freq_fact)[MAX_MODES] =
+      get_rd_thresh_freq_fact(cpi, tile_data, mi_row);
+  const int *const rd_thresh_freq_fact = thresh_freq_fact[bsize];
   int64_t mode_threshold[MAX_MODES];
-  int8_t *tile_mode_map = tile_data->mode_map[bsize];
+  int8_t *tile_mode_map = get_mode_map(cpi, tile_data, mi_row)[bsize];
   int8_t mode_map[MAX_MODES];  // Maintain mode_map information locally to avoid
                                // lock mechanism involved with reads from
                                // tile_mode_map
@@ -4142,8 +4187,8 @@ void vp9_rd_pick_inter_mode_sb(VP9_COMP *cpi, TileDataEnc *tile_data,
          !is_inter_block(&best_mbmode));
 
   if (!cpi->rc.is_src_frame_alt_ref)
-    vp9_update_rd_thresh_fact(tile_data->thresh_freq_fact,
-                              sf->adaptive_rd_thresh, bsize, best_mode_index);
+    vp9_update_rd_thresh_fact(thresh_freq_fact, sf->adaptive_rd_thresh, bsize,
+                              best_mode_index);
 
   // macroblock modes
   *mi = best_mbmode;
@@ -4282,8 +4327,11 @@ void vp9_rd_pick_inter_mode_sb_seg_skip(VP9_COMP *cpi, TileDataEnc *tile_data,
   assert((cm->interp_filter == SWITCHABLE) ||
          (cm->interp_filter == mi->interp_filter));
 
-  vp9_update_rd_thresh_fact(tile_data->thresh_freq_fact,
-                            cpi->sf.adaptive_rd_thresh, bsize, THR_ZEROMV);
+  // fit4: no mi_row argument here; recover it from the block position.
+  vp9_update_rd_thresh_fact(
+      get_rd_thresh_freq_fact(cpi, tile_data,
+                              -x->e_mbd.mb_to_top_edge / (MI_SIZE * 8)),
+      cpi->sf.adaptive_rd_thresh, bsize, THR_ZEROMV);
 
   vp9_zero(best_pred_diff);
   vp9_zero(best_filter_diff);
@@ -4333,7 +4381,9 @@ void vp9_rd_pick_inter_mode_sub8x8(VP9_COMP *cpi, TileDataEnc *tile_data,
   int64_t filter_cache[SWITCHABLE_FILTER_CONTEXTS];
   int internal_active_edge =
       vp9_active_edge_sb(cpi, mi_row, mi_col) && vp9_internal_image_edge(cpi);
-  const int *const rd_thresh_freq_fact = tile_data->thresh_freq_fact[bsize];
+  int(*const thresh_freq_fact)[MAX_MODES] =
+      get_rd_thresh_freq_fact(cpi, tile_data, mi_row);
+  const int *const rd_thresh_freq_fact = thresh_freq_fact[bsize];
 
   x->skip_encode = sf->skip_encode_frame && x->q_index < QIDX_SKIP_THRESH;
   memset(x->zcoeff_blk[TX_4X4], 0, 4);
@@ -4884,8 +4934,8 @@ void vp9_rd_pick_inter_mode_sub8x8(VP9_COMP *cpi, TileDataEnc *tile_data,
          (cm->interp_filter == best_mbmode.interp_filter) ||
          !is_inter_block(&best_mbmode));
 
-  vp9_update_rd_thresh_fact(tile_data->thresh_freq_fact, sf->adaptive_rd_thresh,
-                            bsize, best_ref_index);
+  vp9_update_rd_thresh_fact(thresh_freq_fact, sf->adaptive_rd_thresh, bsize,
+                            best_ref_index);
 
   // macroblock modes
   *mi = best_mbmode;
