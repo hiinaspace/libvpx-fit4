@@ -72,6 +72,19 @@ void vp9_row_mt_sync_mem_dealloc(VP9RowMTSync *row_mt_sync);
 
 void vp9_temporal_filter_row_mt(struct VP9_COMP *cpi);
 
+// TPL model row multi-threading (fit4). vp9_tpl_prepare_workers() makes sure
+// the encoder worker pool exists (the first GOP's TPL pass runs before the
+// first frame encode creates it) and returns the number of workers to use,
+// or 1 when the pass should stay on the calling thread.
+// vp9_tpl_rows_mt() runs hook(cpi, worker_idx, row, arg) for every row in
+// [0, num_rows) on the worker pool, each row exactly once, worker_idx in
+// [0, cpi->num_workers). It returns when all rows are done.
+typedef void (*VP9TplRowHook)(struct VP9_COMP *cpi, int worker_idx, int row,
+                              void *arg);
+int vp9_tpl_prepare_workers(struct VP9_COMP *cpi);
+void vp9_tpl_rows_mt(struct VP9_COMP *cpi, int num_rows, VP9TplRowHook hook,
+                     void *arg);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif

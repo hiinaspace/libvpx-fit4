@@ -586,6 +586,64 @@ void vp9_temporal_filter_row_mt(VP9_COMP *cpi) {
 }
 #endif  // !CONFIG_REALTIME_ONLY
 
+typedef struct TplRowMtShared {
+#if CONFIG_MULTITHREAD
+  pthread_mutex_t mutex;
+#endif
+  int next_row;
+  int num_rows;
+  VP9TplRowHook hook;
+  void *arg;
+} TplRowMtShared;
+
+static int tpl_row_mt_worker_hook(void *arg1, void *arg2) {
+  EncWorkerData *const thread_data = (EncWorkerData *)arg1;
+  TplRowMtShared *const shared = (TplRowMtShared *)arg2;
+  VP9_COMP *const cpi = thread_data->cpi;
+  const int worker_idx = (int)(thread_data - cpi->tile_thr_data);
+  for (;;) {
+    int row;
+#if CONFIG_MULTITHREAD
+    pthread_mutex_lock(&shared->mutex);
+#endif
+    row = shared->next_row++;
+#if CONFIG_MULTITHREAD
+    pthread_mutex_unlock(&shared->mutex);
+#endif
+    if (row >= shared->num_rows) break;
+    shared->hook(cpi, worker_idx, row, shared->arg);
+  }
+  return 1;
+}
+
+int vp9_tpl_prepare_workers(VP9_COMP *cpi) {
+  // Only the row-mt encode path is handled: it uses max_threads workers, so
+  // creating them here means the first frame encode finds the pool ready and
+  // create_enc_workers() returns early. Without row-mt the tile encoder sizes
+  // its pool by tile columns, so reuse an existing pool only.
+  if (cpi->num_workers == 0 && cpi->row_mt && cpi->oxcf.max_threads > 1 &&
+      !cpi->use_svc) {
+    create_enc_workers(cpi, cpi->oxcf.max_threads);
+  }
+  return cpi->num_workers > 1 ? cpi->num_workers : 1;
+}
+
+void vp9_tpl_rows_mt(VP9_COMP *cpi, int num_rows, VP9TplRowHook hook,
+                     void *arg) {
+  TplRowMtShared shared;
+  shared.next_row = 0;
+  shared.num_rows = num_rows;
+  shared.hook = hook;
+  shared.arg = arg;
+#if CONFIG_MULTITHREAD
+  pthread_mutex_init(&shared.mutex, NULL);
+#endif
+  launch_enc_workers(cpi, tpl_row_mt_worker_hook, &shared, cpi->num_workers);
+#if CONFIG_MULTITHREAD
+  pthread_mutex_destroy(&shared.mutex);
+#endif
+}
+
 static int enc_row_mt_worker_hook(void *arg1, void *arg2) {
   EncWorkerData *const thread_data = (EncWorkerData *)arg1;
   MultiThreadHandle *multi_thread_ctxt = (MultiThreadHandle *)arg2;

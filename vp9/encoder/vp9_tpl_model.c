@@ -18,6 +18,7 @@
 #include "vp9/common/vp9_reconintra.h"
 #include "vp9/common/vp9_scan.h"
 #include "vp9/encoder/vp9_encoder.h"
+#include "vp9/encoder/vp9_ethread.h"
 #include "vp9/encoder/vp9_ext_ratectrl.h"
 #include "vp9/encoder/vp9_firstpass.h"
 #include "vp9/encoder/vp9_ratectrl.h"
@@ -492,12 +493,11 @@ static uint32_t sub_pixel_motion_search(VP9_COMP *cpi, ThreadData *td,
 }
 
 #else  // CONFIG_NON_GREEDY_MV
-static uint32_t motion_compensated_prediction(VP9_COMP *cpi, ThreadData *td,
+static uint32_t motion_compensated_prediction(VP9_COMP *cpi, MACROBLOCK *x,
                                               uint8_t *cur_frame_buf,
                                               uint8_t *ref_frame_buf,
                                               int stride, BLOCK_SIZE bsize,
                                               MV *mv) {
-  MACROBLOCK *const x = &td->mb;
   MACROBLOCKD *const xd = &x->e_mbd;
   MV_SPEED_FEATURES *const mv_sf = &cpi->sf.mv;
   const SEARCH_METHODS search_method = NSTEP;
@@ -805,7 +805,6 @@ static void mode_estimation(VP9_COMP *cpi, MACROBLOCK *x, MACROBLOCKD *xd,
                             int64_t *recon_error, int64_t *rate_cost,
                             int64_t *sse, int *ref_frame_idx) {
   VP9_COMMON *cm = &cpi->common;
-  ThreadData *td = &cpi->td;
 
   const int bw = 4 << b_width_log2_lookup[bsize];
   const int bh = 4 << b_height_log2_lookup[bsize];
@@ -885,12 +884,11 @@ static void mode_estimation(VP9_COMP *cpi, MACROBLOCK *x, MACROBLOCKD *xd,
     if (ref_frame[rf_idx] == NULL) continue;
 
 #if CONFIG_NON_GREEDY_MV
-    (void)td;
     motion_field = vp9_motion_field_info_get_motion_field(
         &cpi->motion_field_info, frame_idx, rf_idx, bsize);
     mv = vp9_motion_field_mi_get_mv(motion_field, mi_row, mi_col);
 #else
-    motion_compensated_prediction(cpi, td, xd->cur_buf->y_buffer + mb_y_offset,
+    motion_compensated_prediction(cpi, x, xd->cur_buf->y_buffer + mb_y_offset,
                                   ref_frame[rf_idx]->y_buffer + mb_y_offset,
                                   xd->cur_buf->y_stride, bsize, &mv.as_mv);
 #endif
@@ -1364,8 +1362,89 @@ static void build_motion_field(
 }
 #endif  // CONFIG_NON_GREEDY_MV
 
+#if !CONFIG_NON_GREEDY_MV
+// fit4: row multi-threading of the TPL pass. Per frame, workers run
+// mode_estimation + tpl_model_store + tpl_store_before_propagation for whole
+// 32x32-block rows (these only read pixels and write the block's own stats);
+// the main thread then runs tpl_model_update over the frame in raster order,
+// so the propagated stats are computed exactly as in the serial loop.
+typedef struct TplMtWorker {
+  MACROBLOCK mb;
+  MODE_INFO mi;
+  MODE_INFO *mi_ptr;
+} TplMtWorker;
+
+typedef struct TplMtFrame {
+  GF_PICTURE *gf_picture;
+  int frame_idx;
+  TplDepFrame *tpl_frame;
+  VpxTplFrameStats *before_prop;
+  struct scale_factors *sf;
+  YV12_BUFFER_CONFIG **ref_frame;
+  BLOCK_SIZE bsize;
+  TX_SIZE tx_size;
+  int skip_last_block;  // the main thread redoes the frame's last block
+  TplMtWorker *workers;
+} TplMtFrame;
+
+static void tpl_mc_flow_block(VP9_COMP *cpi, MACROBLOCK *x,
+                              const TplMtFrame *f, int mi_row, int mi_col) {
+  MACROBLOCKD *xd = &x->e_mbd;
+  TplDepFrame *tpl_frame = f->tpl_frame;
+#if CONFIG_VP9_HIGHBITDEPTH
+  DECLARE_ALIGNED(16, uint16_t, predictor16[32 * 32 * 3]);
+  DECLARE_ALIGNED(16, uint8_t, predictor8[32 * 32 * 3]);
+  uint8_t *predictor;
+#else
+  DECLARE_ALIGNED(16, uint8_t, predictor[32 * 32 * 3]);
+#endif
+  DECLARE_ALIGNED(16, int16_t, src_diff[32 * 32]);
+  DECLARE_ALIGNED(16, tran_low_t, coeff[32 * 32]);
+  DECLARE_ALIGNED(16, tran_low_t, qcoeff[32 * 32]);
+  DECLARE_ALIGNED(16, tran_low_t, dqcoeff[32 * 32]);
+  int64_t recon_error = 0;
+  int64_t rate_cost = 0;
+  int64_t sse = 0;
+  int ref_frame_idx = -1;
+#if CONFIG_VP9_HIGHBITDEPTH
+  if (xd->cur_buf->flags & YV12_FLAG_HIGHBITDEPTH)
+    predictor = CONVERT_TO_BYTEPTR(predictor16);
+  else
+    predictor = predictor8;
+#endif
+  mode_estimation(cpi, x, xd, f->sf, f->gf_picture, f->frame_idx, tpl_frame,
+                  src_diff, coeff, qcoeff, dqcoeff, mi_row, mi_col, f->bsize,
+                  f->tx_size, f->ref_frame, predictor, &recon_error,
+                  &rate_cost, &sse, &ref_frame_idx);
+  tpl_model_store(tpl_frame->tpl_stats_ptr, mi_row, mi_col, f->bsize,
+                  tpl_frame->stride);
+  tpl_store_before_propagation(
+      f->before_prop->block_stats_list, tpl_frame->tpl_stats_ptr, mi_row,
+      mi_col, f->bsize, tpl_frame->stride, recon_error, sse, rate_cost,
+      ref_frame_idx, tpl_frame->mi_rows, tpl_frame->mi_cols);
+}
+
+static void tpl_mc_flow_row_hook(VP9_COMP *cpi, int worker_idx, int row,
+                                 void *arg) {
+  const TplMtFrame *f = (const TplMtFrame *)arg;
+  const VP9_COMMON *cm = &cpi->common;
+  const int mi_height = num_8x8_blocks_high_lookup[f->bsize];
+  const int mi_width = num_8x8_blocks_wide_lookup[f->bsize];
+  const int mi_row = row * mi_height;
+  MACROBLOCK *x = &f->workers[worker_idx].mb;
+  int mi_col;
+  for (mi_col = 0; mi_col < cm->mi_cols; mi_col += mi_width) {
+    if (f->skip_last_block && mi_row + mi_height >= cm->mi_rows &&
+        mi_col + mi_width >= cm->mi_cols)
+      break;
+    tpl_mc_flow_block(cpi, x, f, mi_row, mi_col);
+  }
+}
+#endif  // !CONFIG_NON_GREEDY_MV
+
 static void mc_flow_dispenser(VP9_COMP *cpi, GF_PICTURE *gf_picture,
-                              int frame_idx, BLOCK_SIZE bsize) {
+                              int frame_idx, BLOCK_SIZE bsize,
+                              int num_workers, void *mt_workers) {
   TplDepFrame *tpl_frame = &cpi->tpl_stats[frame_idx];
   VpxTplFrameStats *tpl_frame_stats_before_propagation =
       &cpi->tpl_gop_stats.frame_stats_list[frame_idx];
@@ -1456,6 +1535,54 @@ static void mc_flow_dispenser(VP9_COMP *cpi, GF_PICTURE *gf_picture,
     }
   }
 #endif  // CONFIG_NON_GREEDY_MV
+
+#if !CONFIG_NON_GREEDY_MV
+  if (num_workers > 1) {
+    TplMtFrame f;
+    TplMtWorker *workers = (TplMtWorker *)mt_workers;
+    const int num_rows = (cm->mi_rows + mi_height - 1) / mi_height;
+    int i;
+    f.gf_picture = gf_picture;
+    f.frame_idx = frame_idx;
+    f.tpl_frame = tpl_frame;
+    f.before_prop = tpl_frame_stats_before_propagation;
+    f.sf = &sf;
+    f.ref_frame = ref_frame;
+    f.bsize = bsize;
+    f.tx_size = tx_size;
+    f.skip_last_block = 1;
+    f.workers = workers;
+    // Each worker gets the main thread's fully set-up MACROBLOCK (rdmult,
+    // me consts, quantizer, cur_buf), but its own MODE_INFO: mode_estimation
+    // writes xd->mi[0]->sb_type and ref_frame.
+    for (i = 0; i < num_workers; ++i) {
+      workers[i].mb = *x;
+      workers[i].mi = *xd->mi[0];
+      workers[i].mi_ptr = &workers[i].mi;
+      workers[i].mb.e_mbd.mi = &workers[i].mi_ptr;
+    }
+    vp9_tpl_rows_mt(cpi, num_rows, tpl_mc_flow_row_hook, &f);
+    // The frame's last block on the main thread's own MACROBLOCK and cm->mi,
+    // so they are left in the same state the serial loop leaves them in.
+    f.skip_last_block = 0;
+    {
+      const int last_row = (num_rows - 1) * mi_height;
+      const int last_col =
+          ((cm->mi_cols + mi_width - 1) / mi_width - 1) * mi_width;
+      tpl_mc_flow_block(cpi, x, &f, last_row, last_col);
+    }
+    for (mi_row = 0; mi_row < cm->mi_rows; mi_row += mi_height) {
+      for (mi_col = 0; mi_col < cm->mi_cols; mi_col += mi_width) {
+        tpl_model_update(cpi->tpl_stats, tpl_frame->tpl_stats_ptr, mi_row,
+                         mi_col, bsize);
+      }
+    }
+    return;
+  }
+#else
+  (void)num_workers;
+  (void)mt_workers;
+#endif  // !CONFIG_NON_GREEDY_MV
 
   for (mi_row = 0; mi_row < cm->mi_rows; mi_row += mi_height) {
     for (mi_col = 0; mi_col < cm->mi_cols; mi_col += mi_width) {
@@ -1746,6 +1873,8 @@ void vp9_setup_tpl_stats(VP9_COMP *cpi) {
   int tpl_group_frames = 0;
   int frame_idx;
   int extended_frame_count;
+  int num_workers = 1;
+  void *mt_workers = NULL;
   cpi->tpl_bsize = BLOCK_32X32;
 
   memset(gf_picture_buf, 0, sizeof(gf_picture_buf));
@@ -1758,17 +1887,27 @@ void vp9_setup_tpl_stats(VP9_COMP *cpi) {
                                     cpi->tpl_stats, tpl_group_frames,
                                     cpi->common.width, cpi->common.height);
 
+#if !CONFIG_NON_GREEDY_MV
+  num_workers = vp9_tpl_prepare_workers(cpi);
+  if (num_workers > 1) {
+    CHECK_MEM_ERROR(&cpi->common.error, mt_workers,
+                    vpx_memalign(32, num_workers * sizeof(TplMtWorker)));
+  }
+#endif
+
   // Backward propagation from tpl_group_frames to 1.
   for (frame_idx = tpl_group_frames - 1; frame_idx > 0; --frame_idx) {
     if (gf_picture[frame_idx].update_type == USE_BUF_FRAME) continue;
-    mc_flow_dispenser(cpi, gf_picture, frame_idx, cpi->tpl_bsize);
+    mc_flow_dispenser(cpi, gf_picture, frame_idx, cpi->tpl_bsize, num_workers,
+                      mt_workers);
   }
 
   if (cpi->ext_ratectrl.ready &&
       cpi->ext_ratectrl.funcs.send_tpl_gop_stats != NULL) {
     // Intra search on key frame
     if (gf_group->update_type[0] != OVERLAY_UPDATE) {
-      mc_flow_dispenser(cpi, gf_picture, 0, cpi->tpl_bsize);
+      mc_flow_dispenser(cpi, gf_picture, 0, cpi->tpl_bsize, num_workers,
+                        mt_workers);
     }
     // TPL stats has extra frames from next GOP. Trim those extra frames for
     // Qmode.
@@ -1781,6 +1920,8 @@ void vp9_setup_tpl_stats(VP9_COMP *cpi) {
                          "vp9_extrc_send_tpl_stats() failed");
     }
   }
+
+  vpx_free(mt_workers);
 
 #if CONFIG_NON_GREEDY_MV
   cpi->tpl_ready = 1;
