@@ -1378,7 +1378,7 @@ void FDCT32x32_2D_AVX512(const int16_t *input, int16_t *output_org, int stride) 
       } else {
         __m512i lstep1[64], lstep2[64], lstep3[64];
         __m512i u[32], v[32], sign[16];
-        const __m512i K32One = _mm512_set_epi32(1, 1, 1, 1, 1, 1, 1, 1);
+        const __m512i K32One = _mm512_set1_epi32(1);
         const __m512i k__pOne_mOne = pair512_set_epi16(1, -1);
         // start using 32-bit operations
         // stage 3

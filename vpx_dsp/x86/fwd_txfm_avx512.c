@@ -19,3 +19,9 @@
 #include "vpx_dsp/x86/fwd_dct32x32_impl_avx512.h"
 #undef FDCT32x32_2D_AVX512
 #undef FDCT32x32_HIGH_PRECISION
+
+#define FDCT32x32_2D_AVX512 vpx_fdct32x32_avx512
+#define FDCT32x32_HIGH_PRECISION 1
+#include "vpx_dsp/x86/fwd_dct32x32_impl_avx512.h"  // NOLINT
+#undef FDCT32x32_2D_AVX512
+#undef FDCT32x32_HIGH_PRECISION

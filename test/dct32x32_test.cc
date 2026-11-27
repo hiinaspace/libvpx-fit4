@@ -578,7 +578,9 @@ INSTANTIATE_TEST_SUITE_P(
 #if HAVE_AVX512 && !CONFIG_VP9_HIGHBITDEPTH && !CONFIG_EMULATE_HARDWARE
 INSTANTIATE_TEST_SUITE_P(
     AVX512, Trans32x32Test,
-    ::testing::Values(make_tuple(&vpx_fdct32x32_rd_avx512,
+    ::testing::Values(make_tuple(&vpx_fdct32x32_avx512,
+                                 &vpx_idct32x32_1024_add_sse2, 0, VPX_BITS_8),
+                      make_tuple(&vpx_fdct32x32_rd_avx512,
                                  &vpx_idct32x32_1024_add_sse2, 1, VPX_BITS_8)));
 #endif  // HAVE_AVX512 && !CONFIG_VP9_HIGHBITDEPTH && !CONFIG_EMULATE_HARDWARE
 
