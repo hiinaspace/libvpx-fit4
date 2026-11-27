@@ -426,6 +426,20 @@ INSTANTIATE_TEST_SUITE_P(
         ::testing::Range(0, 3),    // tile_columns
         ::testing::Range(2, 5)));  // threads
 
+#if !CONFIG_REALTIME_ONLY
+// fit4: two-pass good, where the TPL model pass runs (and is row
+// multi-threaded): multi-threaded output must match the 1- and 2-thread one.
+INSTANTIATE_TEST_SUITE_P(
+    VP9TwoPass, VPxEncoderThreadTest,
+    ::testing::Combine(
+        ::testing::Values(
+            static_cast<const libvpx_test::CodecFactory *>(&libvpx_test::kVP9)),
+        ::testing::Values(::libvpx_test::kTwoPassGood),
+        ::testing::Range(1, 5),       // cpu_used
+        ::testing::Range(0, 3),       // tile_columns
+        ::testing::Values(3, 4, 8)));  // threads
+#endif  // !CONFIG_REALTIME_ONLY
+
 INSTANTIATE_TEST_SUITE_P(
     VP9Large, VPxEncoderThreadTest,
     ::testing::Combine(
