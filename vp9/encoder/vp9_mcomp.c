@@ -2444,6 +2444,7 @@ static int get_exhaustive_threshold(int exhaustive_searches_thresh,
 
 #if CONFIG_NON_GREEDY_MV
 // Runs sequence of diamond searches in smaller steps for RD.
+// Runs sequence of diamond searches in smaller steps for RD.
 /* do_refine: If last step (1-away) of n-step search doesn't pick the center
               point as the best match, we will do a final 1-away diamond
               refining search  */
@@ -2516,7 +2517,31 @@ int vp9_full_pixel_diamond_new(const VP9_COMP *cpi, MACROBLOCK *x,
 }
 #endif  // CONFIG_NON_GREEDY_MV
 
-// Runs sequence of diamond searches in smaller steps for RD.
+// fit4: within one full_pixel_diamond call, vp9_get_mvpred_var depends only
+// on the MV (ref_mv, fn_ptr and use_mvcost are fixed), and about 30% of its
+// calls there repeat an MV already scored. Keep the last few results.
+#define FIT4_VAR_MEMO 8
+typedef struct {
+  int n;
+  MV mv[FIT4_VAR_MEMO];
+  int val[FIT4_VAR_MEMO];
+} fit4_var_memo;
+
+static int fit4_mvpred_var_memo(fit4_var_memo *m, const MACROBLOCK *x,
+                                const MV *mv, const MV *ref_mv,
+                                const vp9_variance_fn_ptr_t *fn_ptr) {
+  int i, v;
+  for (i = 0; i < m->n; ++i)
+    if (m->mv[i].row == mv->row && m->mv[i].col == mv->col) return m->val[i];
+  v = vp9_get_mvpred_var(x, mv, ref_mv, fn_ptr, 1);
+  if (m->n < FIT4_VAR_MEMO) {
+    m->mv[m->n] = *mv;
+    m->val[m->n] = v;
+    ++m->n;
+  }
+  return v;
+}
+
 /* do_refine: If last step (1-away) of n-step search doesn't pick the center
               point as the best match, we will do a final 1-away diamond
               refining search  */
@@ -2529,6 +2554,7 @@ static int full_pixel_diamond(const VP9_COMP *const cpi,
                               const MV *ref_mv, MV *dst_mv) {
   MV temp_mv;
   int thissme, n, num00 = 0;
+  fit4_var_memo var_memo;
   int bestsme;
   const int src_buf_stride = x->plane[0].src.stride;
   const uint8_t *const src_buf = x->plane[0].src.buf;
@@ -2538,6 +2564,7 @@ static int full_pixel_diamond(const VP9_COMP *const cpi,
   vp9_sad_fn_ptr_t sad_fn_ptr;
   unsigned int start_mv_sad, start_mv_sad_even_rows, start_mv_sad_odd_rows;
   const MV ref_mv_full = { ref_mv->row >> 3, ref_mv->col >> 3 };
+  var_memo.n = 0;
   clamp_mv(mvp_full, x->mv_limits.col_min, x->mv_limits.col_max,
            x->mv_limits.row_min, x->mv_limits.row_max);
 
@@ -2570,7 +2597,7 @@ static int full_pixel_diamond(const VP9_COMP *const cpi,
       cpi->diamond_search_sad(x, &cpi->ss_cfg, mvp_full, start_mv_sad, &temp_mv,
                               step_param, sadpb, &n, &sad_fn_ptr, ref_mv);
   if (bestsme < INT_MAX)
-    bestsme = vp9_get_mvpred_var(x, &temp_mv, ref_mv, fn_ptr, 1);
+    bestsme = fit4_mvpred_var_memo(&var_memo, x, &temp_mv, ref_mv, fn_ptr);
   *dst_mv = temp_mv;
 
   // If there won't be more n-step search, check to see if refining search is
@@ -2587,7 +2614,7 @@ static int full_pixel_diamond(const VP9_COMP *const cpi,
                                         &temp_mv, step_param + n, sadpb, &num00,
                                         &sad_fn_ptr, ref_mv);
       if (thissme < INT_MAX)
-        thissme = vp9_get_mvpred_var(x, &temp_mv, ref_mv, fn_ptr, 1);
+        thissme = fit4_mvpred_var_memo(&var_memo, x, &temp_mv, ref_mv, fn_ptr);
 
       // check to see if refining search is needed.
       if (num00 > further_steps - n) do_refine = 0;
@@ -2606,7 +2633,7 @@ static int full_pixel_diamond(const VP9_COMP *const cpi,
     thissme = vp9_refining_search_sad(x, &best_mv, sadpb, search_range,
                                       &sad_fn_ptr, ref_mv);
     if (thissme < INT_MAX)
-      thissme = vp9_get_mvpred_var(x, &best_mv, ref_mv, fn_ptr, 1);
+      thissme = fit4_mvpred_var_memo(&var_memo, x, &best_mv, ref_mv, fn_ptr);
     if (thissme < bestsme) {
       bestsme = thissme;
       *dst_mv = best_mv;
