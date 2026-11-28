@@ -1024,6 +1024,9 @@ void vp9_set_speed_features_framesize_independent(VP9_COMP *cpi, int speed) {
 
   // Some speed-up features even for best quality as minimal impact on quality.
   sf->adaptive_rd_thresh = 1;
+  // fit4: only the good-quality (and realtime) setters turn this on, so a
+  // switch to best quality does not keep a stale value from an earlier mode.
+  sf->adaptive_rd_thresh_row_mt = 0;
   sf->tx_size_search_breakout = 1;
   sf->tx_size_search_depth = 2;
 
