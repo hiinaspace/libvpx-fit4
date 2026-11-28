@@ -1909,6 +1909,10 @@ void vp9_setup_tpl_stats(VP9_COMP *cpi) {
       mc_flow_dispenser(cpi, gf_picture, 0, cpi->tpl_bsize, num_workers,
                         mt_workers);
     }
+    // fit4: the workers are not needed past the last dispenser call. Release
+    // them before trim_tpl_stats() or the ext-RC callback can longjmp out.
+    vpx_free(mt_workers);
+    mt_workers = NULL;
     // TPL stats has extra frames from next GOP. Trim those extra frames for
     // Qmode.
     trim_tpl_stats(&cpi->common.error, &cpi->tpl_gop_stats,
