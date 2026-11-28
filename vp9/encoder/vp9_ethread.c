@@ -636,7 +636,16 @@ void vp9_tpl_rows_mt(VP9_COMP *cpi, int num_rows, VP9TplRowHook hook,
   shared.hook = hook;
   shared.arg = arg;
 #if CONFIG_MULTITHREAD
-  pthread_mutex_init(&shared.mutex, NULL);
+  if (pthread_mutex_init(&shared.mutex, NULL) != 0) {
+    // fit4: without the row-counter mutex the workers cannot share the row
+    // counter. Run the rows on the calling thread, as worker slot
+    // num_workers - 1 (the one launch_enc_workers() runs on the caller), which
+    // gives the same stats, as every row is independent.
+    const int worker_idx = VPXMAX(cpi->num_workers - 1, 0);
+    int row;
+    for (row = 0; row < num_rows; ++row) hook(cpi, worker_idx, row, arg);
+    return;
+  }
 #endif
   launch_enc_workers(cpi, tpl_row_mt_worker_hook, &shared, cpi->num_workers);
 #if CONFIG_MULTITHREAD
