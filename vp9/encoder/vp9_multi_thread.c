@@ -52,14 +52,39 @@ void *vp9_enc_grp_get_next_job(MultiThreadHandle *multi_thread_ctxt,
   return job_info;
 }
 
+// fit4: frees the per-SB-row RD threshold state of every tile in
+// cpi->tile_data. It walks cpi->allocated_tiles (not the row-mt tile counts in
+// multi_thread_ctxt), so state left behind by an allocation that failed before
+// vp9_row_mt_mem_alloc() registered the tiles is freed too.
+void vp9_row_mt_free_rd_thresh(VP9_COMP *cpi) {
+  int i;
+  if (cpi->tile_data == NULL) return;
+  for (i = 0; i < cpi->allocated_tiles; i++) {
+    TileDataEnc *const this_tile = &cpi->tile_data[i];
+    vpx_free(this_tile->row_base_thresh_freq_fact);
+    this_tile->row_base_thresh_freq_fact = NULL;
+    vpx_free(this_tile->row_base_thresh_freq_fact_prev);
+    this_tile->row_base_thresh_freq_fact_prev = NULL;
+    vpx_free(this_tile->row_base_mode_map);
+    this_tile->row_base_mode_map = NULL;
+    this_tile->sb_rows = 0;
+  }
+}
+
 void vp9_row_mt_alloc_rd_thresh(VP9_COMP *const cpi,
                                 TileDataEnc *const this_tile) {
   VP9_COMMON *const cm = &cpi->common;
   const int sb_rows = mi_cols_aligned_to_sb(cm->mi_rows) >> MI_BLOCK_SIZE_LOG2;
+  // fit4: outside realtime the RD path also needs a recode copy and a per-row
+  // mode_map. What is already allocated depends on the mode in use when it was
+  // allocated (an encoder can switch deadline mode), so check the pointers.
+  const int full = cpi->oxcf.mode != REALTIME;
   int i;
 
   if (this_tile->row_base_thresh_freq_fact != NULL) {
-    if (sb_rows <= this_tile->sb_rows) {
+    if (sb_rows <= this_tile->sb_rows &&
+        (!full || (this_tile->row_base_thresh_freq_fact_prev != NULL &&
+                   this_tile->row_base_mode_map != NULL))) {
       return;
     }
     vpx_free(this_tile->row_base_thresh_freq_fact);
@@ -68,6 +93,7 @@ void vp9_row_mt_alloc_rd_thresh(VP9_COMP *const cpi,
     this_tile->row_base_thresh_freq_fact_prev = NULL;
     vpx_free(this_tile->row_base_mode_map);
     this_tile->row_base_mode_map = NULL;
+    this_tile->sb_rows = 0;
   }
   CHECK_MEM_ERROR(
       &cm->error, this_tile->row_base_thresh_freq_fact,
@@ -75,9 +101,7 @@ void vp9_row_mt_alloc_rd_thresh(VP9_COMP *const cpi,
                         sizeof(*(this_tile->row_base_thresh_freq_fact))));
   for (i = 0; i < sb_rows * BLOCK_SIZES * MAX_MODES; i++)
     this_tile->row_base_thresh_freq_fact[i] = RD_THRESH_INIT_FACT;
-  if (cpi->oxcf.mode != REALTIME) {
-    // fit4: the good-mode RD path also keeps a recode copy and a per-row
-    // mode_map (vp9_rdopt.c).
+  if (full) {
     CHECK_MEM_ERROR(
         &cm->error, this_tile->row_base_thresh_freq_fact_prev,
         (int *)vpx_calloc(sb_rows * BLOCK_SIZES * MAX_MODES,
@@ -150,9 +174,6 @@ void vp9_row_mt_mem_alloc(VP9_COMP *cpi) {
 void vp9_row_mt_mem_dealloc(VP9_COMP *cpi) {
   MultiThreadHandle *multi_thread_ctxt = &cpi->multi_thread_ctxt;
   int tile_col;
-#if CONFIG_MULTITHREAD
-  int tile_row;
-#endif
 
   // Deallocate memory for job queue
   if (multi_thread_ctxt->job_queue) {
@@ -176,25 +197,7 @@ void vp9_row_mt_mem_dealloc(VP9_COMP *cpi) {
     vp9_row_mt_sync_mem_dealloc(&this_tile->row_mt_sync);
   }
 
-#if CONFIG_MULTITHREAD
-  for (tile_row = 0; tile_row < multi_thread_ctxt->allocated_tile_rows;
-       tile_row++) {
-    for (tile_col = 0; tile_col < multi_thread_ctxt->allocated_tile_cols;
-         tile_col++) {
-      TileDataEnc *this_tile =
-          &cpi->tile_data[tile_row * multi_thread_ctxt->allocated_tile_cols +
-                          tile_col];
-      if (this_tile->row_base_thresh_freq_fact != NULL) {
-        vpx_free(this_tile->row_base_thresh_freq_fact);
-        this_tile->row_base_thresh_freq_fact = NULL;
-      }
-      vpx_free(this_tile->row_base_thresh_freq_fact_prev);
-      this_tile->row_base_thresh_freq_fact_prev = NULL;
-      vpx_free(this_tile->row_base_mode_map);
-      this_tile->row_base_mode_map = NULL;
-    }
-  }
-#endif
+  vp9_row_mt_free_rd_thresh(cpi);
 
   multi_thread_ctxt->allocated_tile_cols = 0;
   multi_thread_ctxt->allocated_tile_rows = 0;

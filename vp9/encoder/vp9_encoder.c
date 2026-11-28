@@ -953,8 +953,11 @@ static void dealloc_compressor_data(VP9_COMP *cpi) {
   vpx_free(cpi->mbmi_ext_base);
   cpi->mbmi_ext_base = NULL;
 
+  // fit4: the per-row RD threshold state hangs off the tiles.
+  vp9_row_mt_free_rd_thresh(cpi);
   vpx_free(cpi->tile_data);
   cpi->tile_data = NULL;
+  cpi->allocated_tiles = 0;
 
   vpx_free(cpi->segmentation_map);
   cpi->segmentation_map = NULL;
@@ -3961,14 +3964,12 @@ static void save_encode_params(VP9_COMP *cpi) {
     assert(cpi->tile_data);
     tile_data = &cpi->tile_data[tile_idx];
     vp9_copy(tile_data->thresh_freq_fact_prev, tile_data->thresh_freq_fact);
-#if CONFIG_MULTITHREAD
     if (tile_data->row_base_thresh_freq_fact != NULL &&
         tile_data->row_base_thresh_freq_fact_prev != NULL)
       memcpy(tile_data->row_base_thresh_freq_fact_prev,
              tile_data->row_base_thresh_freq_fact,
              tile_data->sb_rows * BLOCK_SIZES * MAX_MODES *
                  sizeof(*tile_data->row_base_thresh_freq_fact));
-#endif
   }
 }
 

@@ -3449,7 +3449,6 @@ static void init_frame_mv(int_mv frame_mv[MB_MODE_COUNT][MAX_REF_FRAMES]) {
 static INLINE int (*get_rd_thresh_freq_fact(const VP9_COMP *cpi,
                                             TileDataEnc *tile_data,
                                             int mi_row))[MAX_MODES] {
-#if CONFIG_MULTITHREAD
   // row_base_mode_map is only allocated outside realtime mode, so realtime
   // keeps its per-tile behavior here.
   if (cpi->sf.adaptive_rd_thresh_row_mt && tile_data->row_base_mode_map) {
@@ -3459,10 +3458,6 @@ static INLINE int (*get_rd_thresh_freq_fact(const VP9_COMP *cpi,
            tile_data->row_base_thresh_freq_fact[sb_row * BLOCK_SIZES *
                                                 MAX_MODES];
   }
-#else
-  (void)cpi;
-  (void)mi_row;
-#endif
   return tile_data->thresh_freq_fact;
 }
 
@@ -3470,7 +3465,6 @@ static INLINE int (*get_rd_thresh_freq_fact(const VP9_COMP *cpi,
 // thresholds, so under row-mt it must be per SB row as well.
 static INLINE int8_t (*get_mode_map(const VP9_COMP *cpi, TileDataEnc *tile_data,
                                     int mi_row))[MAX_MODES] {
-#if CONFIG_MULTITHREAD
   // row_base_mode_map is only allocated outside realtime mode, so realtime
   // keeps its per-tile behavior here.
   if (cpi->sf.adaptive_rd_thresh_row_mt && tile_data->row_base_mode_map) {
@@ -3478,10 +3472,6 @@ static INLINE int8_t (*get_mode_map(const VP9_COMP *cpi, TileDataEnc *tile_data,
     return (int8_t(*)[MAX_MODES]) &
            tile_data->row_base_mode_map[sb_row * BLOCK_SIZES * MAX_MODES];
   }
-#else
-  (void)cpi;
-  (void)mi_row;
-#endif
   return tile_data->mode_map;
 }
 
