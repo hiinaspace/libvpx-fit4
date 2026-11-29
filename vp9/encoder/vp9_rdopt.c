@@ -2092,6 +2092,16 @@ static void joint_motion_search(VP9_COMP *cpi, MACROBLOCK *x, BLOCK_SIZE bsize,
   }
 }
 
+// Full-pixel search method for the RD call sites. At good-quality two-pass
+// speeds 2 and 3 use BIGDIA here instead of NSTEP; sf->mv.search_method is left
+// alone so TPL, first pass and search-site initialisation are unaffected.
+static INLINE SEARCH_METHODS rd_full_pixel_search_method(const VP9_COMP *cpi) {
+  if (cpi->sf.mv.search_method == NSTEP && cpi->oxcf.mode == GOOD &&
+      cpi->oxcf.pass == 2 && (cpi->oxcf.speed == 2 || cpi->oxcf.speed == 3))
+    return BIGDIA;
+  return cpi->sf.mv.search_method;
+}
+
 static int64_t rd_pick_best_sub8x8_mode(
     VP9_COMP *cpi, MACROBLOCK *x, int_mv *best_ref_mv,
     int_mv *second_best_ref_mv, int64_t best_rd_so_far, int *returntotrate,
@@ -2241,8 +2251,8 @@ static int64_t rd_pick_best_sub8x8_mode(
           vp9_set_mv_search_range(&x->mv_limits, &bsi->ref_mv[0]->as_mv);
 
           bestsme = vp9_full_pixel_search(
-              cpi, x, bsize, &mvp_full, step_param, cpi->sf.mv.search_method,
-              sadpb,
+              cpi, x, bsize, &mvp_full, step_param,
+              rd_full_pixel_search_method(cpi), sadpb,
               sf->mv.subpel_search_method != SUBPEL_TREE ? cost_list : NULL,
               &bsi->ref_mv[0]->as_mv, new_mv, INT_MAX, 1);
 
@@ -2689,8 +2699,8 @@ static void single_motion_search(VP9_COMP *cpi, MACROBLOCK *x, BLOCK_SIZE bsize,
                                        &tmp_mv->as_mv);
 #else   // CONFIG_NON_GREEDY_MV
   bestsme = vp9_full_pixel_search(
-      cpi, x, bsize, &mvp_full, step_param, cpi->sf.mv.search_method, sadpb,
-      cond_cost_list(cpi, cost_list), &ref_mv, &tmp_mv->as_mv, INT_MAX, 1);
+      cpi, x, bsize, &mvp_full, step_param, rd_full_pixel_search_method(cpi),
+      sadpb, cond_cost_list(cpi, cost_list), &ref_mv, &tmp_mv->as_mv, INT_MAX, 1);
 #endif  // CONFIG_NON_GREEDY_MV
 
   if (cpi->sf.enhanced_full_pixel_motion_search) {
@@ -2729,8 +2739,8 @@ static void single_motion_search(VP9_COMP *cpi, MACROBLOCK *x, BLOCK_SIZE bsize,
       this_me = vp9_full_pixel_search(
           cpi, x, bsize, &mvp_full,
           VPXMAX(step_param, MAX_MVSEARCH_STEPS - step),
-          cpi->sf.mv.search_method, sadpb, cond_cost_list(cpi, cost_list),
-          &ref_mv, &this_mv, INT_MAX, 1);
+          rd_full_pixel_search_method(cpi), sadpb,
+          cond_cost_list(cpi, cost_list), &ref_mv, &this_mv, INT_MAX, 1);
 #endif  // CONFIG_NON_GREEDY_MV
       if (this_me < bestsme) {
         tmp_mv->as_mv = this_mv;
