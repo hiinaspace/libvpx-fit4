@@ -935,9 +935,13 @@ static void mode_estimation(VP9_COMP *cpi, MACROBLOCK *x, MACROBLOCKD *xd,
       best_mv.as_int = mv.as_int;
       // Since best_inter_cost is initialized as INT64_MAX, recon_error and
       // rate_cost will be calculated with the best reference frame.
-      get_quantize_error(x, 0, coeff, qcoeff, dqcoeff, tx_size, recon_error,
-                         sse, &eob);
-      *rate_cost = rate_estimator(qcoeff, eob, tx_size);
+      // fit4: recon_error, sse and rate_cost only feed the external-RC stats
+      // export; callers pass recon_error == NULL when nothing consumes it.
+      if (recon_error != NULL) {
+        get_quantize_error(x, 0, coeff, qcoeff, dqcoeff, tx_size, recon_error,
+                           sse, &eob);
+        *rate_cost = rate_estimator(qcoeff, eob, tx_size);
+      }
     }
   }
   best_intra_cost = VPXMAX(best_intra_cost, 1);
@@ -1414,14 +1418,16 @@ static void tpl_mc_flow_block(VP9_COMP *cpi, MACROBLOCK *x,
 #endif
   mode_estimation(cpi, x, xd, f->sf, f->gf_picture, f->frame_idx, tpl_frame,
                   src_diff, coeff, qcoeff, dqcoeff, mi_row, mi_col, f->bsize,
-                  f->tx_size, f->ref_frame, predictor, &recon_error,
-                  &rate_cost, &sse, &ref_frame_idx);
+                  f->tx_size, f->ref_frame, predictor,
+                  f->before_prop != NULL ? &recon_error : NULL, &rate_cost,
+                  &sse, &ref_frame_idx);
   tpl_model_store(tpl_frame->tpl_stats_ptr, mi_row, mi_col, f->bsize,
                   tpl_frame->stride);
-  tpl_store_before_propagation(
-      f->before_prop->block_stats_list, tpl_frame->tpl_stats_ptr, mi_row,
-      mi_col, f->bsize, tpl_frame->stride, recon_error, sse, rate_cost,
-      ref_frame_idx, tpl_frame->mi_rows, tpl_frame->mi_cols);
+  if (f->before_prop != NULL)
+    tpl_store_before_propagation(
+        f->before_prop->block_stats_list, tpl_frame->tpl_stats_ptr, mi_row,
+        mi_col, f->bsize, tpl_frame->stride, recon_error, sse, rate_cost,
+        ref_frame_idx, tpl_frame->mi_rows, tpl_frame->mi_cols);
 }
 
 static void tpl_mc_flow_row_hook(VP9_COMP *cpi, int worker_idx, int row,
@@ -1444,10 +1450,12 @@ static void tpl_mc_flow_row_hook(VP9_COMP *cpi, int worker_idx, int row,
 
 static void mc_flow_dispenser(VP9_COMP *cpi, GF_PICTURE *gf_picture,
                               int frame_idx, BLOCK_SIZE bsize,
-                              int num_workers, void *mt_workers) {
+                              int num_workers, void *mt_workers,
+                              int export_stats) {
   TplDepFrame *tpl_frame = &cpi->tpl_stats[frame_idx];
+  // fit4: NULL when no external rate control consumes the stats.
   VpxTplFrameStats *tpl_frame_stats_before_propagation =
-      &cpi->tpl_gop_stats.frame_stats_list[frame_idx];
+      export_stats ? &cpi->tpl_gop_stats.frame_stats_list[frame_idx] : NULL;
   YV12_BUFFER_CONFIG *this_frame = gf_picture[frame_idx].frame;
   YV12_BUFFER_CONFIG *ref_frame[MAX_INTER_REF_FRAMES] = { NULL, NULL, NULL };
 
@@ -1475,8 +1483,10 @@ static void mc_flow_dispenser(VP9_COMP *cpi, GF_PICTURE *gf_picture,
   const int mi_height = num_8x8_blocks_high_lookup[bsize];
   const int mi_width = num_8x8_blocks_wide_lookup[bsize];
 
-  tpl_frame_stats_before_propagation->frame_width = cm->width;
-  tpl_frame_stats_before_propagation->frame_height = cm->height;
+  if (tpl_frame_stats_before_propagation != NULL) {
+    tpl_frame_stats_before_propagation->frame_width = cm->width;
+    tpl_frame_stats_before_propagation->frame_height = cm->height;
+  }
   // Setup scaling factor
 #if CONFIG_VP9_HIGHBITDEPTH
   vp9_setup_scale_factors_for_frame(
@@ -1593,17 +1603,19 @@ static void mc_flow_dispenser(VP9_COMP *cpi, GF_PICTURE *gf_picture,
       int ref_frame_idx = -1;
       mode_estimation(cpi, x, xd, &sf, gf_picture, frame_idx, tpl_frame,
                       src_diff, coeff, qcoeff, dqcoeff, mi_row, mi_col, bsize,
-                      tx_size, ref_frame, predictor, &recon_error, &rate_cost,
-                      &sse, &ref_frame_idx);
+                      tx_size, ref_frame, predictor,
+                      export_stats ? &recon_error : NULL, &rate_cost, &sse,
+                      &ref_frame_idx);
       // Motion flow dependency dispenser.
       tpl_model_store(tpl_frame->tpl_stats_ptr, mi_row, mi_col, bsize,
                       tpl_frame->stride);
 
-      tpl_store_before_propagation(
-          tpl_frame_stats_before_propagation->block_stats_list,
-          tpl_frame->tpl_stats_ptr, mi_row, mi_col, bsize, tpl_frame->stride,
-          recon_error, sse, rate_cost, ref_frame_idx, tpl_frame->mi_rows,
-          tpl_frame->mi_cols);
+      if (export_stats)
+        tpl_store_before_propagation(
+            tpl_frame_stats_before_propagation->block_stats_list,
+            tpl_frame->tpl_stats_ptr, mi_row, mi_col, bsize, tpl_frame->stride,
+            recon_error, sse, rate_cost, ref_frame_idx, tpl_frame->mi_rows,
+            tpl_frame->mi_cols);
 
       tpl_model_update(cpi->tpl_stats, tpl_frame->tpl_stats_ptr, mi_row, mi_col,
                        bsize);
@@ -1875,6 +1887,10 @@ void vp9_setup_tpl_stats(VP9_COMP *cpi) {
   int extended_frame_count;
   int num_workers = 1;
   void *mt_workers = NULL;
+  // fit4: the per-block "before propagation" stats (and the quantize and rate
+  // estimate that fill them) exist only for the external rate-control callback.
+  const int export_stats = cpi->ext_ratectrl.ready &&
+                           cpi->ext_ratectrl.funcs.send_tpl_gop_stats != NULL;
   cpi->tpl_bsize = BLOCK_32X32;
 
   memset(gf_picture_buf, 0, sizeof(gf_picture_buf));
@@ -1883,9 +1899,10 @@ void vp9_setup_tpl_stats(VP9_COMP *cpi) {
 
   init_tpl_stats(cpi);
 
-  init_tpl_stats_before_propagation(&cpi->common.error, &cpi->tpl_gop_stats,
-                                    cpi->tpl_stats, tpl_group_frames,
-                                    cpi->common.width, cpi->common.height);
+  if (export_stats)
+    init_tpl_stats_before_propagation(&cpi->common.error, &cpi->tpl_gop_stats,
+                                      cpi->tpl_stats, tpl_group_frames,
+                                      cpi->common.width, cpi->common.height);
 
 #if !CONFIG_NON_GREEDY_MV
   num_workers = vp9_tpl_prepare_workers(cpi);
@@ -1899,15 +1916,14 @@ void vp9_setup_tpl_stats(VP9_COMP *cpi) {
   for (frame_idx = tpl_group_frames - 1; frame_idx > 0; --frame_idx) {
     if (gf_picture[frame_idx].update_type == USE_BUF_FRAME) continue;
     mc_flow_dispenser(cpi, gf_picture, frame_idx, cpi->tpl_bsize, num_workers,
-                      mt_workers);
+                      mt_workers, export_stats);
   }
 
-  if (cpi->ext_ratectrl.ready &&
-      cpi->ext_ratectrl.funcs.send_tpl_gop_stats != NULL) {
+  if (export_stats) {
     // Intra search on key frame
     if (gf_group->update_type[0] != OVERLAY_UPDATE) {
       mc_flow_dispenser(cpi, gf_picture, 0, cpi->tpl_bsize, num_workers,
-                        mt_workers);
+                        mt_workers, export_stats);
     }
     // fit4: the workers are not needed past the last dispenser call. Release
     // them before trim_tpl_stats() or the ext-RC callback can longjmp out.
