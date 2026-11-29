@@ -146,7 +146,8 @@ static void set_good_speed_feature_framesize_dependent(VP9_COMP *cpi,
     sf->use_square_only_thresh_low = BLOCK_SIZES;
     // fit4: ML partition early termination after PARTITION_NONE at speeds 2
     // and 3, keeping the existing rd breakouts. Same >= 480p gate as speed 0.
-    if (speed <= 3 && is_480p_or_larger) {
+    // Two-pass only, so one-pass good quality is unchanged.
+    if (speed <= 3 && is_480p_or_larger && cpi->oxcf.pass == 2) {
       sf->rd_ml_partition.search_early_termination = 1;
       sf->rd_ml_partition.search_early_termination_keep_breakout = 1;
     }
