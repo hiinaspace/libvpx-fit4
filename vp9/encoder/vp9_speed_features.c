@@ -144,6 +144,12 @@ static void set_good_speed_feature_framesize_dependent(VP9_COMP *cpi,
   if (speed >= 2) {
     sf->use_square_only_thresh_high = BLOCK_4X4;
     sf->use_square_only_thresh_low = BLOCK_SIZES;
+    // fit4: ML partition early termination after PARTITION_NONE at speeds 2
+    // and 3, keeping the existing rd breakouts. Same >= 480p gate as speed 0.
+    if (speed <= 3 && is_480p_or_larger) {
+      sf->rd_ml_partition.search_early_termination = 1;
+      sf->rd_ml_partition.search_early_termination_keep_breakout = 1;
+    }
     if (is_720p_or_larger) {
       sf->disable_split_mask =
           cm->show_frame ? DISABLE_ALL_SPLIT : DISABLE_ALL_INTER_SPLIT;
@@ -884,6 +890,7 @@ void vp9_set_speed_features_framesize_dependent(VP9_COMP *cpi, int speed) {
   sf->partition_search_breakout_thr.dist = (1 << 19);
   sf->partition_search_breakout_thr.rate = 80;
   sf->rd_ml_partition.search_early_termination = 0;
+  sf->rd_ml_partition.search_early_termination_keep_breakout = 0;
   sf->rd_ml_partition.search_breakout = 0;
 
   if (oxcf->mode == REALTIME)

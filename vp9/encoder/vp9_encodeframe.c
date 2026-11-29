@@ -3866,7 +3866,9 @@ static int rd_pick_partition(VP9_COMP *cpi, ThreadData *td,
               do_rect = 0;
             }
           } else {
-            if (!cpi->sf.rd_ml_partition.search_early_termination) {
+            if (!cpi->sf.rd_ml_partition.search_early_termination ||
+                cpi->sf.rd_ml_partition
+                    .search_early_termination_keep_breakout) {
               if ((best_rdc.dist < (dist_breakout_thr >> 2)) ||
                   (best_rdc.dist < dist_breakout_thr &&
                    best_rdc.rate < rate_breakout_thr)) {
@@ -3985,7 +3987,8 @@ static int rd_pick_partition(VP9_COMP *cpi, ThreadData *td,
         pc_tree->partitioning = PARTITION_SPLIT;
 
         // Rate and distortion based partition search termination clause.
-        if (!cpi->sf.rd_ml_partition.search_early_termination &&
+        if ((!cpi->sf.rd_ml_partition.search_early_termination ||
+             cpi->sf.rd_ml_partition.search_early_termination_keep_breakout) &&
             !x->e_mbd.lossless &&
             ((best_rdc.dist < (dist_breakout_thr >> 2)) ||
              (best_rdc.dist < dist_breakout_thr &&

@@ -549,6 +549,11 @@ typedef struct SPEED_FEATURES {
     // Machine-learning based partition search early termination
     int search_early_termination;
 
+    // If nonzero, the rate/distortion partition breakouts after PARTITION_NONE
+    // and PARTITION_SPLIT stay active even when search_early_termination is
+    // set, so they run alongside the ML early termination.
+    int search_early_termination_keep_breakout;
+
     // Machine-learning based partition search pruning using prediction residue
     // variance.
     int var_pruning;
