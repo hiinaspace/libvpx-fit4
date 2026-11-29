@@ -869,6 +869,10 @@ static void mode_estimation(VP9_COMP *cpi, MACROBLOCK *x, MACROBLOCKD *xd,
 #endif  // CONFIG_VP9_HIGHBITDEPTH
 
     if (intra_cost < best_intra_cost) best_intra_cost = intra_cost;
+    // fit4: only the minimum cost is kept (the first predictor to reach it wins
+    // a tie, and no mode is stored) and SATD is never negative, so once a
+    // predictor reaches zero no later one can be strictly smaller.
+    if (best_intra_cost == 0) break;
   }
 
   // Motion compensated prediction
