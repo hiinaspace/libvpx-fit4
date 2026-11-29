@@ -11,6 +11,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
 #include <tuple>
 
 #include "gtest/gtest.h"
@@ -576,6 +577,75 @@ INSTANTIATE_TEST_SUITE_P(
 #endif  // HAVE_AVX2 && !CONFIG_VP9_HIGHBITDEPTH && !CONFIG_EMULATE_HARDWARE
 
 #if HAVE_AVX512 && !CONFIG_VP9_HIGHBITDEPTH && !CONFIG_EMULATE_HARDWARE
+// The RD forward transform used by the encoder must match the C RD transform
+// exactly (not just within the tolerance CoeffCheck allows against the
+// full-precision transform), including on the extreme legal residuals.
+class Fdct32x32RdExactTest : public ::testing::TestWithParam<FwdTxfmFunc> {
+ protected:
+  void CheckExact(const int16_t *in, const char *what) {
+    DECLARE_ALIGNED(32, tran_low_t, ref[kNumCoeffs]);
+    DECLARE_ALIGNED(32, tran_low_t, out[kNumCoeffs]);
+    memset(ref, 0, sizeof(ref));
+    memset(out, 0, sizeof(out));
+    vpx_fdct32x32_rd_c(in, ref, 32);
+    API_CALL(in, out);
+    for (int i = 0; i < kNumCoeffs; ++i) {
+      ASSERT_EQ(ref[i], out[i]) << what << ": first differing coefficient "
+                                << i << " (row " << i / 32 << ", col "
+                                << i % 32 << ")";
+    }
+  }
+  void API_CALL(const int16_t *in, tran_low_t *out) { GetParam()(in, out, 32); }
+};
+
+TEST_P(Fdct32x32RdExactTest, RandomResiduals) {
+  ACMRandom rnd(ACMRandom::DeterministicSeed());
+  DECLARE_ALIGNED(32, int16_t, in[kNumCoeffs]);
+  for (int iter = 0; iter < 20000; ++iter) {
+    for (int j = 0; j < kNumCoeffs; ++j) {
+      in[j] = static_cast<int16_t>(rnd.Rand8() - rnd.Rand8());
+    }
+    CheckExact(in, "random difference of two 8-bit samples");
+    if (HasFatalFailure()) return;
+  }
+  for (int iter = 0; iter < 5000; ++iter) {
+    for (int j = 0; j < kNumCoeffs; ++j) {
+      in[j] = static_cast<int16_t>(
+          static_cast<int>(rnd.PseudoUniform(511)) - 255);
+    }
+    CheckExact(in, "uniform in [-255,255]");
+    if (HasFatalFailure()) return;
+  }
+}
+
+TEST_P(Fdct32x32RdExactTest, ExtremePatterns) {
+  DECLARE_ALIGNED(32, int16_t, in[kNumCoeffs]);
+  const int kMax = 255;
+  for (int pattern = 0; pattern < 8; ++pattern) {
+    for (int r = 0; r < 32; ++r) {
+      for (int c = 0; c < 32; ++c) {
+        int v = 0;
+        switch (pattern) {
+          case 0: v = kMax; break;
+          case 1: v = -kMax; break;
+          case 2: v = ((r + c) & 1) ? kMax : -kMax; break;
+          case 3: v = ((r + c) & 1) ? -kMax : kMax; break;
+          case 4: v = (r & 1) ? kMax : -kMax; break;  // alternating rows
+          case 5: v = (c & 1) ? kMax : -kMax; break;  // alternating columns
+          case 6: v = (r & 1) ? -kMax : kMax; break;
+          case 7: v = (c & 1) ? -kMax : kMax; break;
+        }
+        in[r * 32 + c] = static_cast<int16_t>(v);
+      }
+    }
+    CheckExact(in, ("extreme pattern " + std::to_string(pattern)).c_str());
+    if (HasFatalFailure()) return;
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(AVX512, Fdct32x32RdExactTest,
+                         ::testing::Values(&vpx_fdct32x32_rd_avx512));
+
 INSTANTIATE_TEST_SUITE_P(
     AVX512, Trans32x32Test,
     ::testing::Values(make_tuple(&vpx_fdct32x32_avx512,
