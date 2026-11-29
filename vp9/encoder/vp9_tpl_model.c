@@ -414,6 +414,15 @@ static void init_tpl_stats_before_propagation(
   }
 }
 
+// fit4 (lossy, changes output): at --cpu-used 2..4 in good-quality encoding the
+// TPL lookahead tries only the DC, V, H and TM intra predictors and stops its
+// sub-pixel refinement at half-pel. A pure function of cpi->oxcf, so it is the
+// same for every thread and row.
+static INLINE int tpl_cheaper(const VP9_COMP *cpi) {
+  return cpi->oxcf.mode == GOOD && cpi->oxcf.speed >= 2 &&
+         cpi->oxcf.speed <= 4;
+}
+
 #if CONFIG_NON_GREEDY_MV
 static uint32_t full_pixel_motion_search(VP9_COMP *cpi, ThreadData *td,
                                          MotionField *motion_field,
@@ -537,7 +546,7 @@ static uint32_t motion_compensated_prediction(VP9_COMP *cpi, MACROBLOCK *x,
   // Ignore mv costing by sending NULL pointer instead of cost array
   bestsme = cpi->find_fractional_mv_step(
       x, mv, &best_ref_mv1, cpi->common.allow_high_precision_mv, x->errorperbit,
-      &cpi->fn_ptr[bsize], 0, mv_sf->subpel_search_level,
+      &cpi->fn_ptr[bsize], tpl_cheaper(cpi) ? 2 : 0, mv_sf->subpel_search_level,
       cond_cost_list(cpi, cost_list), NULL, NULL, &distortion, &sse, NULL, 0, 0,
       USE_2_TAPS);
 
@@ -837,6 +846,11 @@ static void mode_estimation(VP9_COMP *cpi, MACROBLOCK *x, MACROBLOCKD *xd,
   for (mode = DC_PRED; mode <= TM_PRED; ++mode) {
     uint8_t *src, *dst;
     int src_stride, dst_stride;
+
+    // fit4 tpl-cheaper: only DC, V, H and TM.
+    if (tpl_cheaper(cpi) && mode != DC_PRED && mode != V_PRED &&
+        mode != H_PRED && mode != TM_PRED)
+      continue;
 
     src = xd->cur_buf->y_buffer + mb_y_offset;
     src_stride = xd->cur_buf->y_stride;
