@@ -3184,7 +3184,13 @@ static int64_t handle_inter_mode(
   if (cpi->sf.use_rd_breakout && ref_best_rd < INT64_MAX) {
     // if current pred_error modeled rd is substantially more than the best
     // so far, do not bother doing full rd
-    if (rd / 2 > ref_best_rd) {
+    // fit4 cand3: for 2-pass good quality at speeds 2-4 the cutoff is
+    // tightened from 2x to 1.5x. rd * 2 / 3 is written as (rd / 3) * 2 to
+    // avoid int64 overflow. Changes output; all other modes keep rd / 2.
+    const int tight_prune = cpi->oxcf.mode == GOOD && cpi->oxcf.pass == 2 &&
+                            cpi->oxcf.speed >= 2 && cpi->oxcf.speed <= 4;
+    const int64_t prune_rd = tight_prune ? (rd / 3) * 2 : rd / 2;
+    if (prune_rd > ref_best_rd) {
       restore_dst_buf(xd, orig_dst, orig_dst_stride);
       return INT64_MAX;
     }
