@@ -299,6 +299,16 @@ class VPxEncoderThreadTest
     md5_.push_back(md5_res.Get());
   }
 
+  // Hash every nonempty compressed frame packet, in order. Decoded-frame MD5s
+  // alone could hide differing bitstreams that reconstruct the same pixels.
+  void FramePktHook(const vpx_codec_cx_pkt_t *pkt) override {
+    if (pkt->data.frame.sz == 0) return;
+    ::libvpx_test::MD5 md5_pkt;
+    md5_pkt.Add(reinterpret_cast<const uint8_t *>(pkt->data.frame.buf),
+                pkt->data.frame.sz);
+    pkt_md5_.push_back(md5_pkt.Get());
+  }
+
   bool HandleDecodeResult(const vpx_codec_err_t res,
                           const libvpx_test::VideoSource & /*video*/,
                           libvpx_test::Decoder * /*decoder*/) override {
@@ -321,6 +331,7 @@ class VPxEncoderThreadTest
   double psnr_;
   unsigned int nframes_;
   std::vector<std::string> md5_;
+  std::vector<std::string> pkt_md5_;
 };
 
 TEST_P(VPxEncoderThreadTest, EncoderResultTest) {
@@ -336,16 +347,22 @@ TEST_P(VPxEncoderThreadTest, EncoderResultTest) {
   init_flags_ = VPX_CODEC_USE_PSNR;
   ASSERT_NO_FATAL_FAILURE(RunLoop(&video));
   const std::vector<std::string> single_thr_md5 = md5_;
+  const std::vector<std::string> single_thr_pkt = pkt_md5_;
   md5_.clear();
+  pkt_md5_.clear();
 
   // Encode using multiple threads.
   cfg_.g_threads = threads_;
   ASSERT_NO_FATAL_FAILURE(RunLoop(&video));
   const std::vector<std::string> multi_thr_md5 = md5_;
+  const std::vector<std::string> multi_thr_pkt = pkt_md5_;
   md5_.clear();
+  pkt_md5_.clear();
 
   // Compare to check if two vectors are equal.
   ASSERT_EQ(single_thr_md5, multi_thr_md5);
+  ASSERT_FALSE(single_thr_pkt.empty());
+  ASSERT_EQ(single_thr_pkt, multi_thr_pkt);
 
   // Part 2: row_mt_mode_ = 0 vs row_mt_mode_ = 1 single thread bit exact test.
   row_mt_mode_ = 1;
@@ -355,46 +372,57 @@ TEST_P(VPxEncoderThreadTest, EncoderResultTest) {
   init_flags_ = VPX_CODEC_USE_PSNR;
   ASSERT_NO_FATAL_FAILURE(RunLoop(&video));
   const std::vector<std::string> row_mt_one_thr_md5 = md5_;
-  std::vector<std::string> row_mt_single_thr_md5 = md5_;
+  const std::vector<std::string> row_mt_one_thr_pkt = pkt_md5_;
   md5_.clear();
+  pkt_md5_.clear();
 
-  // In the good-quality modes row-mt keeps the adaptive RD thresholds per
-  // superblock row, so its output intentionally differs from row-mt off. The
-  // contract there is that row-mt output does not depend on the thread count
-  // (checked against the 1 thread row-mt output in Part 3). Everywhere else
-  // row-mt with 1 thread still equals row-mt off.
+  // Where good-quality row-mt is effective (good modes with cpu_used < 5) it
+  // keeps the adaptive RD thresholds per superblock row, so its output
+  // intentionally differs from row-mt off. The contract there is that row-mt
+  // output does not depend on the thread count (checked against the 1 thread
+  // row-mt output in Part 3). Everywhere else (including good modes with
+  // cpu_used >= 5, where row-mt is disabled) row-mt with 1 thread still equals
+  // row-mt off.
   const bool row_mt_thresh_per_row =
-      encoding_mode_ == ::libvpx_test::kOnePassGood ||
-      encoding_mode_ == ::libvpx_test::kTwoPassGood;
+      (encoding_mode_ == ::libvpx_test::kOnePassGood ||
+       encoding_mode_ == ::libvpx_test::kTwoPassGood) &&
+      set_cpu_used_ < 5;
   if (!row_mt_thresh_per_row) {
-    ASSERT_EQ(single_thr_md5, row_mt_single_thr_md5);
+    ASSERT_EQ(single_thr_md5, row_mt_one_thr_md5);
+    ASSERT_EQ(single_thr_pkt, row_mt_one_thr_pkt);
   }
 
   // Part 3: Bit exact test with row-mt on
   // When row_mt_mode_=1 and using >1 threads, the encoder generates bit exact
   // result.
   row_mt_mode_ = 1;
-  row_mt_single_thr_md5.clear();
 
   // Encode using 2 threads.
   cfg_.g_threads = 2;
   init_flags_ = VPX_CODEC_USE_PSNR;
   ASSERT_NO_FATAL_FAILURE(RunLoop(&video));
-  row_mt_single_thr_md5 = md5_;
+  const std::vector<std::string> row_mt_two_thr_md5 = md5_;
+  const std::vector<std::string> row_mt_two_thr_pkt = pkt_md5_;
   md5_.clear();
+  pkt_md5_.clear();
 
   // Encode using multiple threads.
   cfg_.g_threads = threads_;
   ASSERT_NO_FATAL_FAILURE(RunLoop(&video));
   const std::vector<std::string> row_mt_multi_thr_md5 = md5_;
+  const std::vector<std::string> row_mt_multi_thr_pkt = pkt_md5_;
   md5_.clear();
+  pkt_md5_.clear();
 
   // Compare to check if two vectors are equal.
-  ASSERT_EQ(row_mt_single_thr_md5, row_mt_multi_thr_md5);
+  ASSERT_EQ(row_mt_two_thr_md5, row_mt_multi_thr_md5);
+  ASSERT_EQ(row_mt_two_thr_pkt, row_mt_multi_thr_pkt);
   if (row_mt_thresh_per_row) {
     // Every tested thread count matches the 1 thread row-mt output.
-    ASSERT_EQ(row_mt_one_thr_md5, row_mt_single_thr_md5);
+    ASSERT_EQ(row_mt_one_thr_md5, row_mt_two_thr_md5);
     ASSERT_EQ(row_mt_one_thr_md5, row_mt_multi_thr_md5);
+    ASSERT_EQ(row_mt_one_thr_pkt, row_mt_two_thr_pkt);
+    ASSERT_EQ(row_mt_one_thr_pkt, row_mt_multi_thr_pkt);
   }
 
   // Part 4: PSNR test with bit_match_mode_ = 0
