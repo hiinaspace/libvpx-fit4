@@ -64,8 +64,13 @@ library, and not the distribution's, did the encode. It stands in for a
 distribution `libvpx.so.12` only: an ffmpeg linked against another libvpx
 soname, or statically, ignores it.
 
-The release recipe is slower than the measured build above (no PGO, hardening
-on) and has not been measured yet.
+The release wheel `v1.17.0-fit4.1` (built by that workflow with clang 22,
+hardening on, no PGO), same 18 cases and machine, against the distribution
+build: 38% less CPU time, 46% less wall time for one encode, 42% less for four
+at once (per case 32-43% CPU, 38-55% wall). Output is bit-identical to the
+unhardened local build of the same source, so the quality figures above hold;
+hardening and the older compiler cost about 0.3%, and PGO would add roughly 4
+points. One of the 18 timings was taken with other work running on the machine.
 
 ## Tests
 
