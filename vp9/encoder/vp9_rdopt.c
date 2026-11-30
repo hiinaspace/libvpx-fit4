@@ -2096,8 +2096,12 @@ static void joint_motion_search(VP9_COMP *cpi, MACROBLOCK *x, BLOCK_SIZE bsize,
 // speeds 2 and 3 use BIGDIA here instead of NSTEP; sf->mv.search_method is left
 // alone so TPL, first pass and search-site initialisation are unaffected.
 static INLINE SEARCH_METHODS rd_full_pixel_search_method(const VP9_COMP *cpi) {
+  // Frames classified as graphics or animation keep NSTEP: only NSTEP gets the
+  // exhaustive mesh retry in vp9_full_pixel_search(), and those frames have a
+  // finite exhaustive_searches_thresh.
   if (cpi->sf.mv.search_method == NSTEP && cpi->oxcf.mode == GOOD &&
-      cpi->oxcf.pass == 2 && (cpi->oxcf.speed == 2 || cpi->oxcf.speed == 3))
+      cpi->oxcf.pass == 2 && (cpi->oxcf.speed == 2 || cpi->oxcf.speed == 3) &&
+      cpi->sf.exhaustive_searches_thresh == INT_MAX)
     return BIGDIA;
   return cpi->sf.mv.search_method;
 }
