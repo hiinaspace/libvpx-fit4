@@ -9,6 +9,9 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 ref=$1; mkdir -p "$2/src" "$2/obj"; out=$(cd "$2" && pwd); shift 2
 git -C "$root" archive "$ref" | tar -x -C "$out/src"
 cd "$out/obj"
+# configure honours $AS; nix-shell and some toolchain setups export AS=as, which cannot
+# assemble the x86 .asm files. Keep it only when it names nasm or yasm.
+case "${AS:-}" in *nasm|*yasm|"") ;; *) unset AS ;; esac
 ../src/configure --disable-shared --enable-static --enable-vp9 --enable-vp8 \
   --disable-vp9-highbitdepth --enable-runtime-cpu-detect --disable-docs --disable-unit-tests "$@" > configure.log 2>&1 \
   || { tail -30 configure.log >&2; exit 1; }
