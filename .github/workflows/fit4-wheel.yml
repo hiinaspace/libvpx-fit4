@@ -1,0 +1,27 @@
+name: fit4 wheel
+# Builds the libvpx.so.12 that fit4 loads in place of the distribution's, packs
+# it into a wheel and keeps it as a workflow artifact.
+on:
+  push:
+    branches: [fit4, fit4-next]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  wheel:
+    runs-on: ubuntu-latest
+    container: quay.io/pypa/manylinux_2_28_x86_64
+    steps:
+      - uses: actions/checkout@v4
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: dnf install -y clang nasm
+      - run: fit4-wheel/build-lib.sh "$PWD/fit4-wheel/out"
+      - run: python3.12 fit4-wheel/smoke.py fit4-wheel/out
+      - run: python3.12 fit4-wheel/make_wheel.py fit4-wheel/out dist
+      - run: auditwheel show dist/*.whl
+      - run: cd dist && sha256sum *.whl | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libvpx-fit4-wheel
+          path: dist/

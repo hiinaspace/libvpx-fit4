@@ -28,8 +28,9 @@ Output-changing:
   output does not depend on thread count.
 - Four search shortcuts for two-pass good mode: a cheaper TPL lookahead
   (speeds 2-4), model-based partition early termination (speeds 2-3, 480p and
-  up), the big-diamond pattern at the RD motion-search sites (speeds 2-3), and a
-  tighter model-RD prune (speeds 2-4).
+  up), the big-diamond pattern at the RD motion-search sites (speeds 2-3; frames
+  classified as graphics or animation keep the stock pattern and its exhaustive
+  retry), and a tighter model-RD prune (speeds 2-4).
 
 ## Measured
 
@@ -49,10 +50,22 @@ one-pass and real-time modes.
 - Switching one encoder instance from real-time to good-quality mode
   mid-stream: a reviewer found a race there, a fix is in, but a runtime check
   of the switch still fails. fit4 never does this.
-- The big-diamond change bypasses the exhaustive-search fallback that speeds 2
-  and 3 use for frames classified as graphics or animation.
 - With `CONFIG_NON_GREEDY_MV` the cheaper-lookahead half-pel stop is not
   applied.
+
+## Using it from fit4
+
+`fit4-wheel/` builds a release `libvpx.so.12` (8-bit only, hardening flags on,
+no PGO, glibc 2.28 and up) and packs it into a wheel;
+`.github/workflows/fit4-wheel.yml` runs that. The library reports its version
+as `v1.17.0-fit4.N`. ffmpeg prints that string when it opens the encoder, so a
+caller that puts the wheel's directory on `LD_LIBRARY_PATH` can check that this
+library, and not the distribution's, did the encode. It stands in for a
+distribution `libvpx.so.12` only: an ffmpeg linked against another libvpx
+soname, or statically, ignores it.
+
+The release recipe is slower than the measured build above (no PGO, hardening
+on) and has not been measured yet.
 
 ## Tests
 
